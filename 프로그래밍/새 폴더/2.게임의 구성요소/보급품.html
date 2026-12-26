@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>보급품 획득 이칭(Easing) 애니메이션 데모</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", sans-serif;
+      background: #141820;
+      color: #f1f5f9;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 24px;
+      user-select: none;
+    }
+
+    /* 상단 보급품 개수 표시 HUD */
+    .hud {
+      width: 100%;
+      max-width: 720px;
+      background: #1e2532;
+      border: 1px solid #334155;
+      border-radius: 14px;
+      padding: 16px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.35);
+    }
+
+    .hud-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .hud-title {
+      font-weight: 700;
+      font-size: 16px;
+      color: #cbd5e1;
+    }
+
+    .count-badge {
+      background: #0f172a;
+      border: 1px solid #38bdf8;
+      color: #38bdf8;
+      font-weight: 800;
+      font-size: 18px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+
+    .count-badge.pop {
+      transform: scale(1.25);
+    }
+
+    /* 보급품 이미지가 생성되어 쌓이는 영역 */
+    .supply-tray {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      min-height: 36px;
+      padding: 6px 10px;
+      background: #0f172a;
+      border-radius: 10px;
+      border: 1px dashed #475569;
+      flex: 1;
+      max-width: 420px;
+    }
+
+    .tray-placeholder {
+      font-size: 13px;
+      color: #64748b;
+    }
+
+    .tray-icon {
+      width: 26px;
+      height: 26px;
+      animation: popIn 0.28s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+    }
+
+    @keyframes popIn {
+      0% { transform: scale(0.2); opacity: 0; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+
+    /* 필드 영역 */
+    .field {
+      position: relative;
+      width: 100%;
+      max-width: 720px;
+      height: 420px;
+      margin-top: 20px;
+      background: radial-gradient(circle at center, #1e293b 0%, #0f172a 100%);
+      border: 1px solid #334155;
+      border-radius: 16px;
+      overflow: hidden;
+    }
+
+    .field-guide {
+      position: absolute;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 13px;
+      color: #94a3b8;
+      background: rgba(15, 23, 42, 0.75);
+      padding: 6px 14px;
+      border-radius: 999px;
+      pointer-events: none;
+    }
+
+    .supply-drop {
+      position: absolute;
+      width: 52px;
+      height: 52px;
+      cursor: pointer;
+      transition: transform 0.15s ease;
+      filter: drop-shadow(0 6px 12px rgba(250, 204, 21, 0.35));
+    }
+
+    .supply-drop:hover {
+      transform: scale(1.12);
+    }
+
+    .controls {
+      margin-top: 16px;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    select, button {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #475569;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 14px;
+      cursor: pointer;
+    }
+
+    button:hover {
+      background: #334155;
+    }
+
+    .flying-supply {
+      position: fixed;
+      width: 44px;
+      height: 44px;
+      z-index: 9999;
+      pointer-events: none;
+      filter: drop-shadow(0 6px 14px rgba(56, 189, 248, 0.5));
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 상단 보급품 개수 UI -->
+  <div class="hud">
+    <div class="hud-left">
+      <span class="hud-title">보급품 개수</span>
+      <span id="supplyCount" class="count-badge">0</span>
+    </div>
+    <div id="supplyTray" class="supply-tray">
+      <span id="trayPlaceholder" class="tray-placeholder">필드의 보급품을 클릭하세요</span>
+    </div>
+  </div>
+
+  <!-- 보급품이 생성되는 필드 -->
+  <div id="field" class="field">
+    <div class="field-guide">보급품 상자를 클릭하면 이칭(Easing)을 적용해 상단으로 이동합니다</div>
+  </div>
+
+  <!-- 이칭(Easing) 옵션 및 리셋 컨트롤 -->
+  <div class="controls">
+    <label for="easingSelect" style="font-size: 14px; color: #cbd5e1;">이칭 곡선:</label>
+    <select id="easingSelect">
+      <option value="cubic-bezier(0.22, 1, 0.36, 1)">Ease-Out (부드럽게 감속 안착)</option>
+      <option value="cubic-bezier(0.34, 1.56, 0.64, 1)">Ease-Out-Back (탄성 있게 안착)</option>
+      <option value="cubic-bezier(0.65, 0, 0.35, 1)">Ease-In-Out (가속 후 감속)</option>
+      <option value="cubic-bezier(0.55, 0, 1, 0.45)">Ease-In (빨려 들어가듯 가속)</option>
+    </select>
+    <button id="spawnBtn">보급품 추가 생성</button>
+    <button id="resetBtn">초기화</button>
+  </div>
+
+  <script>
+    // 외부 이미지 없이 동작하는 인라인 SVG 보급품 아이콘 생성 함수
+    function createSupplySVG(className = '') {
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('viewBox', '0 0 64 64');
+      if (className) svg.setAttribute('class', className);
+      svg.innerHTML = `
+        <rect x="8" y="14" width="48" height="40" rx="8" fill="#f59e0b" stroke="#fef3c7" stroke-width="3"/>
+        <rect x="8" y="28" width="48" height="10" fill="#b45309"/>
+        <rect x="27" y="14" width="10" height="40" fill="#fde68a"/>
+        <circle cx="32" cy="33" r="6" fill="#0284c7" stroke="#ffffff" stroke-width="2"/>
+      `;
+      return svg;
+    }
+
+    const field = document.getElementById('field');
+    const supplyTray = document.getElementById('supplyTray');
+    const trayPlaceholder = document.getElementById('trayPlaceholder');
+    const supplyCountEl = document.getElementById('supplyCount');
+    const easingSelect = document.getElementById('easingSelect');
+    const spawnBtn = document.getElementById('spawnBtn');
+    const resetBtn = document.getElementById('resetBtn');
+
+    let count = 0;
+
+    function spawnSupply() {
+      const item = document.createElement('div');
+      item.className = 'supply-drop';
+      const maxX = field.clientWidth - 72;
+      const maxY = field.clientHeight - 90;
+      item.style.left = `${Math.floor(Math.random() * maxX) + 16}px`;
+      item.style.top = `${Math.floor(Math.random() * maxY) + 16}px`;
+      item.appendChild(createSupplySVG());
+
+      item.addEventListener('click', () => collectSupply(item));
+      field.appendChild(item);
+    }
+
+    function collectSupply(itemElement) {
+      if (itemElement.dataset.collecting === 'true') return;
+      itemElement.dataset.collecting = 'true';
+
+      // 1. 시작 위치와 목표(보급품 개수 표시 UI) 위치 계산
+      const startRect = itemElement.getBoundingClientRect();
+      const targetRect = supplyTray.getBoundingClientRect();
+
+      // 원본 필드 아이템 제거
+      itemElement.remove();
+
+      // 2. 날아갈 보급품 이미지 복제 생성
+      const flyingObj = document.createElement('div');
+      flyingObj.className = 'flying-supply';
+      flyingObj.style.left = `${startRect.left}px`;
+      flyingObj.style.top = `${startRect.top}px`;
+      flyingObj.appendChild(createSupplySVG());
+      document.body.appendChild(flyingObj);
+
+      // 목표 트레이의 우측 끝(새 아이콘이 생길 지점) 계산
+      const destX = Math.min(
+        targetRect.right - 34,
+        targetRect.left + 10 + (count % 11) * 32
+      );
+      const destY = targetRect.top + (targetRect.height / 2) - 18;
+
+      const deltaX = destX - startRect.left;
+      const deltaY = destY - startRect.top;
+
+      // 3. 선택한 이칭(Easing)을 적용해 이동 애니메이션 실행
+      const animation = flyingObj.animate([
+        { transform: 'translate(0, 0) scale(1) rotate(0deg)', opacity: 1 },
+        { transform: `translate(${deltaX}px, ${deltaY}px) scale(0.6) rotate(12deg)`, opacity: 0.95 }
+      ], {
+        duration: 600,
+        easing: easingSelect.value
+      });
+
+      // 4. 도착 시 날아가는 요소 제거 후 UI 위치에 보급품 이미지 생성 및 개수 갱신
+      animation.onfinish = () => {
+        flyingObj.remove();
+
+        if (trayPlaceholder) {
+          trayPlaceholder.style.display = 'none';
+        }
+
+        const newIcon = createSupplySVG('tray-icon');
+        supplyTray.appendChild(newIcon);
+
+        count += 1;
+        supplyCountEl.textContent = count;
+        supplyCountEl.classList.remove('pop');
+        void supplyCountEl.offsetWidth;
+        supplyCountEl.classList.add('pop');
+      };
+    }
+
+    function init() {
+      field.querySelectorAll('.supply-drop').forEach(el => el.remove());
+      supplyTray.querySelectorAll('.tray-icon').forEach(el => el.remove());
+      trayPlaceholder.style.display = 'inline';
+      count = 0;
+      supplyCountEl.textContent = '0';
+
+      for (let i = 0; i < 6; i++) {
+        spawnSupply();
+      }
+    }
+
+    spawnBtn.addEventListener('click', spawnSupply);
+    resetBtn.addEventListener('click', init);
+
+    init();
+  </script>
+</body>
+</html>

@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>WebGL 3D 벡터 내적 & 외적 우주 방어 게임</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background-color: #050811;
+    color: #e2e8f0;
+    font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    overflow: hidden;
+  }
+  #header {
+    width: 960px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 16px;
+    background: #0f172a;
+    border: 1px solid #1e293b;
+    border-bottom: none;
+    border-radius: 8px 8px 0 0;
+  }
+  .stat { font-size: 14px; font-weight: bold; }
+  .stat span { color: #38bdf8; }
+  #canvas-container {
+    position: relative;
+    width: 960px;
+    height: 540px;
+    border: 1px solid #1e293b;
+    background: #020408;
+  }
+  canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+  #hud-panel {
+    width: 960px;
+    background: #0f172a;
+    border: 1px solid #1e293b;
+    border-top: none;
+    border-radius: 0 0 8px 8px;
+    padding: 12px 16px;
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 12px;
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+  .card {
+    background: #050811;
+    padding: 10px;
+    border-radius: 6px;
+    border: 1px solid #1e293b;
+  }
+  .card h3 { color: #38bdf8; font-size: 13.5px; margin-bottom: 4px; }
+  .dot-txt { color: #4ade80; font-weight: bold; }
+  .cross-txt { color: #f472b6; font-weight: bold; }
+  #overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(2, 4, 8, 0.88);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 24px;
+    z-index: 10;
+  }
+  #overlay h1 { font-size: 26px; color: #38bdf8; margin-bottom: 12px; }
+  #overlay p { max-width: 640px; margin-bottom: 20px; color: #cbd5e1; line-height: 1.65; font-size: 14px; }
+  button {
+    background: #0284c7;
+    color: white;
+    border: none;
+    padding: 12px 28px;
+    font-size: 15px;
+    font-weight: bold;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+  button:hover { background: #0369a1; }
+</style>
+</head>
+<body>
+
+<div id="header">
+  <div class="stat">점수: <span id="score">0</span></div>
+  <div class="stat">체력: <span id="hp">100</span></div>
+  <div class="stat">내적(Dot): <span id="dot-val">0.00</span> | 외적 Y(Cross.y): <span id="cross-val">0.00</span></div>
+  <div class="stat">조작: 마우스 이동(3D 조준) / 좌클릭(레이저) / Space(시야각 충격파)</div>
+</div>
+
+<div id="canvas-container">
+  <canvas id="glCanvas" width="960" height="540"></canvas>
+  <div id="overlay">
+    <h1>WebGL 3D 벡터 내적 &amp; 외적 우주 방어</h1>
+    <p>
+      <strong>1. 입력(Input):</strong> 카메라 기저 벡터(<b>Right = Forward × Up</b> 외적)와 평면 교차 <b>내적</b>으로 마우스 3D 광선(Ray)을 생성하고, 기체 전방 벡터와 목표 벡터의 <span class="cross-txt">3D 외적(F × T).y</span> 부호로 좌/우 선회를 조향합니다.<br>
+      <strong>2. 게임 로직(Logic):</strong> 적까지의 단위 벡터와 전방 벡터의 <span class="dot-txt">3D 내적(F · E)</span>으로 시야각(FOV) 탐지 및 3D 외적 크기(<span class="cross-txt">‖(E - P) × F‖</span>)로 레이저 직선 거리를 판정합니다.<br>
+      <strong>3. 렌더링(WebGL Shader):</strong> 삼각형 두 변의 <b>외적</b>으로 3D 법선 벡터(Normal)를 산출하고, Fragment Shader에서 광원 벡터와 법선의 <b>내적(N · L)</b>으로 램버트 조명과 림 라이트를 렌더링합니다.
+    </p>
+    <button id="startBtn">WebGL 게임 시작</button>
+  </div>
+</div>
+
+<div id="hud-panel">
+  <div class="card">
+    <h3>[입력] 3D 외적 조향 &amp; 레이캐스팅</h3>
+    <div>3D 외적 (<b>F × T</b>).y = <span id="hud-cross-y" class="cross-txt">0.000</span></div>
+    <div id="hud-turn-state">조향 상태: 대기 중</div>
+  </div>
+  <div class="card">
+    <h3>[로직] 3D 내적 시야각 &amp; 외적 명중</h3>
+    <div>시야각 내 적: <span id="hud-fov-count" class="dot-txt">0</span>기 (F · E &gt; 0.85)</div>
+    <div>직선 거리 판정: ‖(E - P) × F‖ &lt; 반지름</div>
+  </div>
+  <div class="card">
+    <h3>[WebGL 렌더링] 셰이더 내적 &amp; 외적</h3>
+    <div>법선 벡터: <b>N = normalize(edge1 × edge2)</b></div>
+    <div>조명 셰이더: <b>max(dot(N, L), 0.15)</b></div>
+  </div>
+</div>
+
+<script>
+// ==========================================
+// 3D 벡터 및 행렬 연산 (내적 & 외적 기반)
+// ==========================================
+const Vec3 = {
+  add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
+  sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+  scale: (v, s) => [v[0] * s, v[1] * s, v[2] * s],
+  len: (v) => Math.hypot(v[0], v[1], v[2]),
+  normalize: (v) => {
+    const l = Math.hypot(v[0], v[1], v[2]);
+    return l > 1e-6 ? [v[0] / l, v[1] / l, v[2] / l] : [0, 0, 1];
+  },
+  // 3D 내적 (Dot Product)
+  dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  // 3D 외적 (Cross Product)
+  cross: (a, b) => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0]
+  ]
+};
+
+const Mat4 = {
+  identity: () => new Float32Array([
+    1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1
+  ]),
+  perspective: (fovRad, aspect, near, far) => {
+    const f = 1.0 / Math.tan(fovRad / 2);
+    const nf = 1 / (near - far);
+    return new Float32Array([
+      f / aspect, 0, 0, 0,
+      0, f, 0, 0,
+      0, 0, (far + near) * nf, -1,
+      0, 0, (2 * far * near) * nf, 0
+    ]);
+  },
+  // LookAt 뷰 행렬: 외적으로 직교 기저(Right, Up) 구성, 내적으로 카메라 원점 투영
+  lookAt: (eye, target, up) => {
+    const zAxis = Vec3.normalize(Vec3.sub(eye, target));
+    const xAxis = Vec3.normalize(Vec3.cross(up, zAxis));
+    const yAxis = Vec3.cross(zAxis, xAxis);
+    return new Float32Array([
+      xAxis[0], yAxis[0], zAxis[0], 0,
+      xAxis[1], yAxis[1], zAxis[1], 0,
+      xAxis[2], yAxis[2], zAxis[2], 0,
+      -Vec3.dot(xAxis, eye), -Vec3.dot(yAxis, eye), -Vec3.dot(zAxis, eye), 1
+    ]);
+  },
+  // 모델 행렬: 전방 벡터와 상단 벡터의 외적으로 3D 회전 기저 구성
+  fromBasis: (pos, forward, up, scaleVec) => {
+    const f = Vec3.normalize(forward);
+    const r = Vec3.normalize(Vec3.cross(up, f));
+    const u = Vec3.cross(f, r);
+    return new Float32Array([
+      r[0] * scaleVec[0], r[1] * scaleVec[0], r[2] * scaleVec[0], 0,
+      u[0] * scaleVec[1], u[1] * scaleVec[1], u[2] * scaleVec[1], 0,
+      f[0] * scaleVec[2], f[1] * scaleVec[2], f[2] * scaleVec[2], 0,
+      pos[0], pos[1], pos[2], 1
+    ]);
+  }
+};
+
+// ==========================================
+// WebGL 초기화 및 GLSL 셰이더 (내적 조명)
+// ==========================================
+const canvas = document.getElementById('glCanvas');
+const gl = canvas.getContext('webgl');
+if (!gl) {
+  alert('브라우저에서 WebGL을 사용할 수 없습니다.');
+}
+
+const vsSource = `
+  attribute vec3 aPosition;
+  attribute vec3 aNormal;
+  uniform mat4 uModel;
+  uniform mat4 uView;
+  uniform mat4 uProj;
+  varying vec3 vNormal;
+  varying vec3 vWorldPos;
+  void main() {
+    vec4 worldPos = uModel * vec4(aPosition, 1.0);
+    vWorldPos = worldPos.xyz;
+    vNormal = normalize(mat3(uModel) * aNormal);
+    gl_Position = uProj * uView * worldPos;
+  }
+`;
+
+const fsSource = `
+  precision mediump float;
+  varying vec3 vNormal;
+  varying vec3 vWorldPos;
+  uniform vec3 uColor;
+  uniform vec3 uLightDir;
+  uniform vec3 uViewPos;
+  uniform bool uUnlit;
+  void main() {
+    if (uUnlit) {
+      gl_FragColor = vec4(uColor, 1.0);
+      return;
+    }
+    vec3 N = normalize(vNormal);
+    vec3 L = normalize(uLightDir);
+    vec3 V = normalize(uViewPos - vWorldPos);
+
+    // [렌더링 내적 1] 램버트 확산광: 법선 벡터(N)와 광원 방향(L)의 내적
+    float diff = max(dot(N, L), 0.16);
+
+    // [렌더링 내적 2] 림 라이트(프레넬 외곽광): 시선 벡터(V)와 법선(N)의 내적
+    float rim = pow(1.0 - max(dot(N, V), 0.0), 2.5) * 0.45;
+
+    vec3 finalColor = uColor * diff + vec3(0.25, 0.72, 1.0) * rim;
+    gl_FragColor = vec4(finalColor, 1.0);
+  }
+`;
+
+function compileShader(type, src) {
+  const shader = gl.createShader(type);
+  gl.shaderSource(shader, src);
+  gl.compileShader(shader);
+  return shader;
+}
+
+const program = gl.createProgram();
+gl.attachShader(program, compileShader(gl.VERTEX_SHADER, vsSource));
+gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, fsSource));
+gl.linkProgram(program);
+gl.useProgram(program);
+
+const locs = {
+  aPosition: gl.getAttribLocation(program, 'aPosition'),
+  aNormal: gl.getAttribLocation(program, 'aNormal'),
+  uModel: gl.getUniformLocation(program, 'uModel'),
+  uView: gl.getUniformLocation(program, 'uView'),
+  uProj: gl.getUniformLocation(program, 'uProj'),
+  uColor: gl.getUniformLocation(program, 'uColor'),
+  uLightDir: gl.getUniformLocation(program, 'uLightDir'),
+  uViewPos: gl.getUniformLocation(program, 'uViewPos'),
+  uUnlit: gl.getUniformLocation(program, 'uUnlit')
+};
+
+// ==========================================
+// 3D 메쉬 빌더 (삼각형 두 모서리 외적으로 면 법선 자동 산출)
+// ==========================================
+function buildMesh(triangles) {
+  const positions = [];
+  const normals = [];
+  for (const [p0, p1, p2] of triangles) {
+    // [렌더링 외적] 두 변 벡터의 외적으로 삼각형 면의 수직 법선 벡터 계산
+    const e1 = Vec3.sub(p1, p0);
+    const e2 = Vec3.sub(p2, p0);
+    const n = Vec3.normalize(Vec3.cross(e1, e2));
+    positions.push(...p0, ...p1, ...p2);
+    normals.push(...n, ...n, ...n);
+  }
+  const posBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.STATIC_DRAW);
+
+  const normBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, normBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(normals), gl.STATIC_DRAW);
+
+  return { posBuf, normBuf, count: positions.length / 3 };
+}
+
+// 플레이어 우주선 메쉬
+const shipMesh = buildMesh([
+  [[0, 0, 1.35], [-0.85, 0.25, -0.8], [0.85, 0.25, -0.8]],
+  [[0, 0, 1.35], [0.85, 0.25, -0.8], [0, -0.35, -0.8]],
+  [[0, 0, 1.35], [0, -0.35, -0.8], [-0.85, 0.25, -0.8]],
+  [[-0.85, 0.25, -0.8], [0, -0.35, -0.8], [0.85, 0.25, -0.8]]
+]);
+
+// 적 정팔면체 메쉬
+const ov = [[0,1,0], [0,-1,0], [1,0,0], [-1,0,0], [0,0,1], [0,0,-1]];
+const enemyMesh = buildMesh([
+  [ov[0], ov[4], ov[2]], [ov[0], ov[2], ov[5]],
+  [ov[0], ov[5], ov[3]], [ov[0], ov[3], ov[4]],
+  [ov[1], ov[2], ov[4]], [ov[1], ov[5], ov[2]],
+  [ov[1], ov[3], ov[5]], [ov[1], ov[4], ov[3]]
+]);
+
+// 단위 큐브 메쉬 (레이저, 벡터 막대, 파티클)
+const cv = [
+  [-0.5,-0.5, 0.5], [ 0.5,-0.5, 0.5], [ 0.5, 0.5, 0.5], [-0.5, 0.5, 0.5],
+  [-0.5,-0.5,-0.5], [ 0.5,-0.5,-0.5], [ 0.5, 0.5,-0.5], [-0.5, 0.5,-0.5]
+];
+const boxMesh = buildMesh([
+  [cv[0], cv[1], cv[2]], [cv[0], cv[2], cv[3]],
+  [cv[5], cv[4], cv[7]], [cv[5], cv[7], cv[6]],
+  [cv[3], cv[2], cv[6]], [cv[3], cv[6], cv[7]],
+  [cv[4], cv[5], cv[1]], [cv[4], cv[1], cv[0]],
+  [cv[1], cv[5], cv[6]], [cv[1], cv[6], cv[2]],
+  [cv[4], cv[0], cv[3]], [cv[4], cv[3], cv[7]]
+]);
+
+// 바닥 격자 라인
+const gridVerts = [];
+for (let i = -24; i <= 24; i += 3) {
+  gridVerts.push(i, -0.5, -24, i, -0.5, 24);
+  gridVerts.push(-24, -0.5, i, 24, -0.5, i);
+}
+const gridBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, gridBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(gridVerts), gl.STATIC_DRAW);
+
+// ==========================================
+// 게임 상태 & 입력 처리 (3D 레이캐스팅 + 외적 조향)
+// ==========================================
+let gameRunning = false;
+let score = 0;
+let hp = 100;
+let lastTime = 0;
+let spawnTimer = 0;
+let laserTimer = 0;
+let shockwaveTimer = 0;
+
+const camera = {
+  eye: [0, 22, 18],
+  target: [0, 0, 0],
+  up: [0, 1, 0],
+  fov: Math.PI / 4
+};
+
+const player = {
+  pos: [0, 0, 0],
+  angle: 0,
+  forward: [0, 0, 1],
+  turnSpeed: 4.5,
+  fovCos: 0.85
+};
+
+const inputState = {
+  ndcX: 0,
+  ndcY: 0,
+  targetWorldPos: [0, 0, 5],
+  crossY: 0,
+  dotVal: 1
+};
+
+let enemies = [];
+let particles = [];
+
+canvas.addEventListener('mousemove', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  inputState.ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  inputState.ndcY = 1 - ((e.clientY - rect.top) / rect.height) * 2;
+  raycastMouseToPlane();
+});
+
+function raycastMouseToPlane() {
+  // 카메라 로컬 기저 벡터를 외적으로 계산
+  const camF = Vec3.normalize(Vec3.sub(camera.target, camera.eye));
+  const camR = Vec3.normalize(Vec3.cross(camF, camera.up)); // 외적
+  const camU = Vec3.cross(camR, camF);                     // 외적
+
+  const aspect = canvas.width / canvas.height;
+  const tanHalf = Math.tan(camera.fov / 2);
+
+  const rayDir = Vec3.normalize(
+    Vec3.add(
+      camF,
+      Vec3.add(
+        Vec3.scale(camR, inputState.ndcX * aspect * tanHalf),
+        Vec3.scale(camU, inputState.ndcY * tanHalf)
+      )
+    )
+  );
+
+  // [입력 내적] 바닥 평면(법선 N = [0,1,0])과 마우스 광선(Ray)의 교점 계산
+  const planeN = [0, 1, 0];
+  const denom = Vec3.dot(rayDir, planeN);
+  if (Math.abs(denom) > 1e-5) {
+    const t = -Vec3.dot(camera.eye, planeN) / denom;
+    if (t > 0) {
+      inputState.targetWorldPos = Vec3.add(camera.eye, Vec3.scale(rayDir, t));
+    }
+  }
+}
+
+canvas.addEventListener('mousedown', () => {
+  if (gameRunning) fireLaser();
+});
+
+window.addEventListener('keydown', (e) => {
+  if (gameRunning && e.code === 'Space') {
+    e.preventDefault();
+    fireShockwave();
+  }
+});
+
+document.getElementById('startBtn').addEventListener('click', () => {
+  score = 0;
+  hp = 100;
+  enemies = [];
+  particles = [];
+  player.angle = 0;
+  gameRunning = true;
+  document.getElementById('overlay').style.display = 'none';
+  lastTime = performance.now();
+  requestAnimationFrame(gameLoop);
+});
+
+// ==========================================
+// 게임 로직 (3D 내적 FOV 판정 & 3D 외적 거리/선회 판정)
+// ==========================================
+function spawnEnemy() {
+  const theta = Math.random() * Math.PI * 2;
+  const dist = 21;
+  const pos = [Math.cos(theta) * dist, 0, Math.sin(theta) * dist];
+  const dir = Vec3.normalize(Vec3.sub(player.pos, pos));
+  enemies.push({
+    pos,
+    dir,
+    speed: 3.2 + Math.random() * 1.8 + Math.min(score * 0.01, 3.0),
+    radius: 0.9,
+    inFov: false,
+    spin: Math.random() * Math.PI
+  });
+}
+
+function fireLaser() {
+  laserTimer = 0.16;
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    const e = enemies[i];
+    const toEnemy = Vec3.sub(e.pos, player.pos);
+
+    // [게임 로직 내적] 레이저 전방 투영 거리 (양수일 때만 전방)
+    const forwardProj = Vec3.dot(toEnemy, player.forward);
+    // [게임 로직 외적] 3D 레이저 직선으로부터 적 중심까지의 수직 거리 = ‖toEnemy × forward‖
+    const perpDist = Vec3.len(Vec3.cross(toEnemy, player.forward));
+
+    if (forwardProj > 0 && perpDist <= e.radius + 0.35) {
+      spawnExplosion(e.pos, [0.22, 0.74, 0.97]);
+      enemies.splice(i, 1);
+      score += 10;
+    }
+  }
+}
+
+function fireShockwave() {
+  if (shockwaveTimer > 0) return;
+  shockwaveTimer = 0.35;
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    if (enemies[i].inFov) {
+      spawnExplosion(enemies[i].pos, [0.29, 0.87, 0.5]);
+      enemies.splice(i, 1);
+      score += 15;
+    }
+  }
+}
+
+function spawnExplosion(pos, color) {
+  for (let i = 0; i < 14; i++) {
+    const theta = Math.random() * Math.PI * 2;
+    const phi = (Math.random() - 0.5) * Math.PI;
+    const spd = 3 + Math.random() * 5;
+    particles.push({
+      pos: [...pos],
+      vel: [Math.cos(theta) * Math.cos(phi) * spd, Math.sin(phi) * spd + 1.5, Math.sin(theta) * Math.cos(phi) * spd],
+      life: 0.45,
+      color
+    });
+  }
+}
+
+function update(dt) {
+  player.forward = [Math.sin(player.angle), 0, Math.cos(player.angle)];
+
+  // [입력 외적 및 내적 조향]
+  const toTarget = Vec3.normalize(Vec3.sub(inputState.targetWorldPos, player.pos));
+  const crossVec = Vec3.cross(player.forward, toTarget);
+  const crossY = crossVec[1];
+  const dotVal = Vec3.dot(player.forward, toTarget);
+
+  inputState.crossY = crossY;
+  inputState.dotVal = dotVal;
+
+  if (Math.abs(crossY) > 0.01 || dotVal < 0) {
+    const turnSign = crossY >= 0 ? 1 : -1;
+    const strength = Math.min(Math.abs(crossY) * 3.0 + (dotVal < 0 ? 1 : 0), 1);
+    player.angle += turnSign * player.turnSpeed * strength * dt;
+  }
+
+  spawnTimer -= dt;
+  if (spawnTimer <= 0) {
+    spawnEnemy();
+    spawnTimer = Math.max(0.5, 1.5 - score * 0.003);
+  }
+
+  let fovCount = 0;
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    const e = enemies[i];
+    e.spin += dt * 3.0;
+
+    // 적 유도 선회에도 3D 외적(e.dir × desiredDir).y 부호 사용
+    const desiredDir = Vec3.normalize(Vec3.sub(player.pos, e.pos));
+    const steerCrossY = Vec3.cross(e.dir, desiredDir)[1];
+    const curYaw = Math.atan2(e.dir[0], e.dir[2]) + Math.sign(steerCrossY) * 1.1 * dt;
+    e.dir = [Math.sin(curYaw), 0, Math.cos(curYaw)];
+    e.pos = Vec3.add(e.pos, Vec3.scale(e.dir, e.speed * dt));
+
+    // [게임 로직 내적] 시야각(FOV) 판정
+    const toEnemyDir = Vec3.normalize(Vec3.sub(e.pos, player.pos));
+    const fovDot = Vec3.dot(player.forward, toEnemyDir);
+    e.inFov = fovDot >= player.fovCos;
+    if (e.inFov) fovCount++;
+
+    if (Vec3.len(Vec3.sub(e.pos, player.pos)) < e.radius + 1.0) {
+      hp -= 15;
+      spawnExplosion(e.pos, [0.97, 0.44, 0.44]);
+      enemies.splice(i, 1);
+      if (hp <= 0) {
+        hp = 0;
+        gameOver();
+      }
+    }
+  }
+
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.pos = Vec3.add(p.pos, Vec3.scale(p.vel, dt));
+    p.life -= dt;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+
+  if (laserTimer > 0) laserTimer -= dt;
+  if (shockwaveTimer > 0) shockwaveTimer -= dt;
+
+  document.getElementById('score').textContent = score;
+  document.getElementById('hp').textContent = hp;
+  document.getElementById('dot-val').textContent = dotVal.toFixed(2);
+  document.getElementById('cross-val').textContent = crossY.toFixed(2);
+  document.getElementById('hud-cross-y').textContent = crossY.toFixed(3);
+  document.getElementById('hud-turn-state').textContent =
+    Math.abs(crossY) < 0.02 && dotVal > 0 ? '조향 상태: 목표 정조준 완료' :
+    (crossY > 0 ? '조향 상태: 좌회전 (+Cross.y)' : '조향 상태: 우회전 (-Cross.y)');
+  document.getElementById('hud-fov-count').textContent = fovCount;
+}
+
+// ==========================================
+// WebGL 3D 렌더링
+// ==========================================
+function drawMesh(mesh, modelMat, color, unlit = false) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.posBuf);
+  gl.enableVertexAttribArray(locs.aPosition);
+  gl.vertexAttribPointer(locs.aPosition, 3, gl.FLOAT, false, 0, 0);
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.normBuf);
+  gl.enableVertexAttribArray(locs.aNormal);
+  gl.vertexAttribPointer(locs.aNormal, 3, gl.FLOAT, false, 0, 0);
+
+  gl.uniformMatrix4fv(locs.uModel, false, modelMat);
+  gl.uniform3fv(locs.uColor, color);
+  gl.uniform1i(locs.uUnlit, unlit ? 1 : 0);
+
+  gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+}
+
+function render() {
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.enable(gl.DEPTH_TEST);
+  gl.clearColor(0.015, 0.025, 0.05, 1.0);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+  const viewMat = Mat4.lookAt(camera.eye, camera.target, camera.up);
+  const projMat = Mat4.perspective(camera.fov, canvas.width / canvas.height, 0.1, 100.0);
+
+  gl.uniformMatrix4fv(locs.uView, false, viewMat);
+  gl.uniformMatrix4fv(locs.uProj, false, projMat);
+  gl.uniform3fv(locs.uLightDir, Vec3.normalize([0.5, 1.0, 0.4]));
+  gl.uniform3fv(locs.uViewPos, camera.eye);
+
+  // 바닥 그리드
+  gl.bindBuffer(gl.ARRAY_BUFFER, gridBuf);
+  gl.enableVertexAttribArray(locs.aPosition);
+  gl.vertexAttribPointer(locs.aPosition, 3, gl.FLOAT, false, 0, 0);
+  gl.disableVertexAttribArray(locs.aNormal);
+  gl.vertexAttrib3f(locs.aNormal, 0, 1, 0);
+  gl.uniformMatrix4fv(locs.uModel, false, Mat4.identity());
+  gl.uniform3fv(locs.uColor, [0.1, 0.16, 0.26]);
+  gl.uniform1i(locs.uUnlit, 1);
+  gl.drawArrays(gl.LINES, 0, gridVerts.length / 3);
+
+  // 플레이어 우주선 (외적 기저 행렬 적용)
+  const playerMat = Mat4.fromBasis(player.pos, player.forward, [0, 1, 0], [1.1, 1.1, 1.1]);
+  drawMesh(shipMesh, playerMat, [0.22, 0.74, 0.97], false);
+
+  // 외적 우측 기저 벡터(Right = Up × Forward) 시각화 막대 (분홍색)
+  const rightVec = Vec3.normalize(Vec3.cross([0, 1, 0], player.forward));
+  const rightBarPos = Vec3.add(player.pos, Vec3.scale(rightVec, 1.4));
+  const rightBarMat = Mat4.fromBasis(rightBarPos, rightVec, [0, 1, 0], [0.1, 0.1, 1.8]);
+  drawMesh(boxMesh, rightBarMat, [0.95, 0.44, 0.71], true);
+
+  // 내적 시야각(FOV) 경계 가이드 라인
+  const halfAngle = Math.acos(player.fovCos);
+  const fovColor = shockwaveTimer > 0 ? [0.29, 0.87, 0.5] : [0.15, 0.45, 0.65];
+  for (const sign of [-1, 1]) {
+    const a = player.angle + sign * halfAngle;
+    const dir = [Math.sin(a), 0, Math.cos(a)];
+    const mid = Vec3.add(player.pos, Vec3.scale(dir, 8.0));
+    const fovMat = Mat4.fromBasis(mid, dir, [0, 1, 0], [0.06, 0.06, 16.0]);
+    drawMesh(boxMesh, fovMat, fovColor, true);
+  }
+
+  // 레이저 빔
+  if (laserTimer > 0) {
+    const w = 0.25 * (laserTimer / 0.16);
+    const beamCenter = Vec3.add(player.pos, Vec3.scale(player.forward, 13.0));
+    const beamMat = Mat4.fromBasis(beamCenter, player.forward, [0, 1, 0], [w, w, 26.0]);
+    drawMesh(boxMesh, beamMat, [0.4, 0.88, 1.0], true);
+  }
+
+  // 마우스 3D 레이캐스팅 목표 지점 마커
+  const cursorMat = Mat4.fromBasis(inputState.targetWorldPos, [0, 0, 1], [0, 1, 0], [0.45, 0.15, 0.45]);
+  drawMesh(enemyMesh, cursorMat, [0.98, 0.8, 0.15], true);
+
+  // 적 정팔면체
+  for (const e of enemies) {
+    const spinDir = [Math.sin(e.spin), 0, Math.cos(e.spin)];
+    const eMat = Mat4.fromBasis(e.pos, spinDir, [0, 1, 0], [e.radius, e.radius, e.radius]);
+    const eColor = e.inFov ? [0.29, 0.87, 0.5] : [0.97, 0.35, 0.35];
+    drawMesh(enemyMesh, eMat, eColor, false);
+  }
+
+  // 폭발 파티클
+  for (const p of particles) {
+    const pMat = Mat4.fromBasis(p.pos, [0, 0, 1], [0, 1, 0], [0.22, 0.22, 0.22]);
+    drawMesh(boxMesh, pMat, p.color, true);
+  }
+}
+
+function gameOver() {
+  gameRunning = false;
+  const overlay = document.getElementById('overlay');
+  overlay.style.display = 'flex';
+  overlay.querySelector('h1').textContent = 'WebGL 3D 방어 종료';
+  overlay.querySelector('p').textContent = `최종 점수: ${score}점`;
+  document.getElementById('startBtn').textContent = '다시 시작';
+}
+
+function gameLoop(now) {
+  if (!gameRunning) return;
+  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  lastTime = now;
+  update(dt);
+  render();
+  requestAnimationFrame(gameLoop);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>노을 야영지 잠입 - 숫자 데이터 버전</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    body {
+      background-color: #1a1110;
+      color: #f4ece6;
+      font-family: 'Malgun Gothic', sans-serif;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+    }
+    #game-container {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      max-width: 1280px;
+      max-height: 720px;
+      background: linear-gradient(180deg, #3b1e26 0%, #6e352c 55%, #b85d3b 100%);
+      box-shadow: 0 0 30px rgba(0, 0, 0, 0.8);
+      overflow: hidden;
+    }
+    canvas { display: block; width: 100%; height: 100%; }
+
+    /* 상단 HUD */
+    #hud-top {
+      position: absolute;
+      top: 20px;
+      left: 20px;
+      display: flex;
+      gap: 20px;
+      background: rgba(20, 12, 12, 0.75);
+      padding: 12px 20px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 180, 130, 0.3);
+      pointer-events: none;
+    }
+    .stat-box { display: flex; flex-direction: column; gap: 5px; min-width: 110px; }
+    .stat-label { font-size: 13px; color: #ffcca8; font-weight: bold; }
+    .bar-bg { width: 100%; height: 10px; background: #332222; border-radius: 5px; overflow: hidden; }
+    #hp-bar { width: 100%; height: 100%; background: #4caf50; transition: width 0.1s; }
+    #detect-bar { width: 0%; height: 100%; background: #ff5252; transition: width 0.05s; }
+    #supply-text { font-size: 18px; font-weight: bold; color: #fff; }
+
+    /* 오른쪽 밑 화면 라운드 표시 */
+    #round-display {
+      position: absolute;
+      bottom: 24px;
+      right: 28px;
+      background: rgba(20, 12, 12, 0.88);
+      border: 2px solid #ff9e5e;
+      color: #ffcca8;
+      padding: 10px 24px;
+      border-radius: 10px;
+      font-size: 22px;
+      font-weight: bold;
+      letter-spacing: 1px;
+      box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5);
+      pointer-events: none;
+    }
+
+    /* 제압 안내 팝업 */
+    #takedown-hint {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -80px);
+      background: rgba(255, 82, 82, 0.9);
+      color: white;
+      padding: 6px 14px;
+      border-radius: 6px;
+      font-weight: bold;
+      font-size: 14px;
+      display: none;
+      pointer-events: none;
+    }
+
+    /* 시작 / 결과 오버레이 */
+    #overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(18, 10, 10, 0.88);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      padding: 30px;
+      z-index: 10;
+    }
+    #overlay h1 { font-size: 38px; color: #ff9e5e; margin-bottom: 14px; }
+    #overlay p { font-size: 16px; line-height: 1.6; max-width: 540px; margin-bottom: 24px; color: #e0d4cc; }
+    .controls-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px 24px;
+      background: rgba(255, 255, 255, 0.06);
+      padding: 16px 24px;
+      border-radius: 10px;
+      margin-bottom: 26px;
+      text-align: left;
+      font-size: 14px;
+    }
+    .controls-grid strong { color: #ffcca8; }
+    button {
+      background: #ff7b39;
+      color: #fff;
+      border: none;
+      padding: 14px 36px;
+      font-size: 18px;
+      font-weight: bold;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    button:hover { background: #ff945e; }
+  </style>
+</head>
+<body>
+  <div id="game-container">
+    <canvas id="gameCanvas" width="1280" height="720"></canvas>
+
+    <!-- 상단 HUD -->
+    <div id="hud-top">
+      <div class="stat-box">
+        <span class="stat-label">체력</span>
+        <div class="bar-bg"><div id="hp-bar"></div></div>
+      </div>
+      <div class="stat-box">
+        <span class="stat-label">보급품</span>
+        <span id="supply-text">0 / 5</span>
+      </div>
+      <div class="stat-box">
+        <span class="stat-label">발각도</span>
+        <div class="bar-bg"><div id="detect-bar"></div></div>
+      </div>
+    </div>
+
+    <!-- 제압 가능 알림 -->
+    <div id="takedown-hint">[Space] 제압</div>
+
+    <!-- 오른쪽 밑 화면 라운드 표시 -->
+    <div id="round-display">ROUND 1 / 5</div>
+
+    <!-- 시작 및 안내 화면 -->
+    <div id="overlay">
+      <h1 id="overlay-title">노을 야영지 잠입</h1>
+      <p id="overlay-desc">
+        해가 지기 전, 경비병의 눈을 피해 <strong>보급품</strong>을 모두 회수하고 초록 불빛의 탈출 지점으로 가세요.<br />
+        기존 1라운드에 4개 라운드가 추가된 <strong>총 5라운드</strong> 작전입니다.
+      </p>
+      <div class="controls-grid">
+        <div><strong>이동:</strong> W A S D 또는 방향키</div>
+        <div><strong>달리기:</strong> Shift (빠르지만 발소리 발생)</div>
+        <div><strong>제압:</strong> Space (경비병의 등 뒤에서만 가능)</div>
+        <div><strong>시점 / 디버그:</strong> Q / E (시점) · V (내적·외적 충돌 보기)</div>
+      </div>
+      <button id="start-btn">작전 시작</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const hpBar = document.getElementById('hp-bar');
+    const detectBar = document.getElementById('detect-bar');
+    const supplyText = document.getElementById('supply-text');
+    const roundDisplay = document.getElementById('round-display');
+    const takedownHint = document.getElementById('takedown-hint');
+    const overlay = document.getElementById('overlay');
+    const overlayTitle = document.getElementById('overlay-title');
+    const overlayDesc = document.getElementById('overlay-desc');
+    const startBtn = document.getElementById('start-btn');
+
+    // =========================================================================
+    // [순수 숫자 데이터 테이블]
+    // 1. 라운드별 수치 데이터 행렬 (기존 1라운드 + 추가 4라운드 = 총 5행)
+    // 열 순서: [0:라운드번호, 1:보급품수, 2:경비병수, 3:경비속도, 4:시야거리, 5:시야각(라디안)]
+    // =========================================================================
+    const ROUND_DATA = [
+      [1, 5, 3, 1.5, 170, 0.65],
+      [2, 5, 4, 1.8, 190, 0.70],
+      [3, 6, 5, 2.1, 210, 0.75],
+      [4, 7, 6, 2.4, 230, 0.80],
+      [5, 8, 8, 2.7, 250, 0.85]
+    ];
+
+    // 2. 시스템 상수 숫자 데이터 배열
+    // [0:플레이어반경, 1:걷기속도, 2:달리기속도, 3:소음반경, 4:제압사거리, 5:후방내적기준, 6:초기체력]
+    const PLAYER_CONST = [14, 2.5, 4.3, 130, 48, -0.4, 100];
+
+    // 3. 엄폐물 좌표 숫자 데이터 행렬: [x, y, width, height]
+    const OBSTACLE_DATA = [
+      [320, 180, 90, 70],
+      [320, 470, 90, 70],
+      [600, 310, 100, 100],
+      [880, 160, 90, 70],
+      [880, 490, 90, 70]
+    ];
+
+    // 4. 탈출 지점 숫자 데이터 배열: [x, y, radius]
+    const EXIT_DATA = [1190, 360, 36];
+
+    // 상태 변수 (숫자 인덱스 기반)
+    let roundIdx = 0;
+    let gameRunning = 0; // 0: 정지, 1: 실행중
+    let showDebug = 0;   // 0: 끔, 1: 켬
+    let cameraAngle = 0;
+
+    // 플레이어 상태 숫자 배열: [0:x, 1:y, 2:angle, 3:hp, 4:detection, 5:collected, 6:isRunning]
+    let pState = [100, 360, 0, 100, 0, 0, 0];
+
+    // 동적 엔티티 숫자 배열 리스트
+    // guardList 항목: [0:x, 1:y, 2:angle, 3:patrolTimer, 4:alive(1/0)]
+    let guardList = [];
+    // supplyList 항목: [0:x, 1:y, 2:taken(0/1)]
+    let supplyList = [];
+
+    const keys = {};
+    window.addEventListener('keydown', (e) => {
+      keys[e.code] = 1;
+      if (e.code === 'KeyV') showDebug = showDebug ? 0 : 1;
+      if (e.code === 'Space' && gameRunning === 1) attemptTakedown();
+    });
+    window.addEventListener('keyup', (e) => (keys[e.code] = 0));
+
+    function collidesWithObstacle(x, y, r) {
+      for (let i = 0; i < OBSTACLE_DATA.length; i++) {
+        const ob = OBSTACLE_DATA[i];
+        if (x + r > ob[0] && x - r < ob[0] + ob[2] && y + r > ob[1] && y - r < ob[1] + ob[3]) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function initRound(idx) {
+      const rData = ROUND_DATA[idx];
+      const totalRounds = ROUND_DATA.length;
+
+      // 오른쪽 밑 화면에 라운드 숫자 표시 업데이트
+      roundDisplay.textContent = `ROUND ${rData[0]} / ${totalRounds}`;
+
+      // 플레이어 상태 초기화
+      pState = [100, canvas.height / 2, 0, PLAYER_CONST[6], 0, 0, 0];
+
+      // 보급품 숫자 배열 생성
+      supplyList = [];
+      for (let i = 0; i < rData[1]; i++) {
+        let sx, sy;
+        do {
+          sx = 220 + Math.random() * (canvas.width - 380);
+          sy = 80 + Math.random() * (canvas.height - 160);
+        } while (collidesWithObstacle(sx, sy, 20));
+        supplyList.push([sx, sy, 0]);
+      }
+
+      // 경비병 숫자 배열 생성
+      guardList = [];
+      for (let i = 0; i < rData[2]; i++) {
+        let gx, gy;
+        do {
+          gx = 350 + Math.random() * (canvas.width - 500);
+          gy = 90 + Math.random() * (canvas.height - 180);
+        } while (collidesWithObstacle(gx, gy, 24));
+        guardList.push([gx, gy, Math.random() * Math.PI * 2, 60 + Math.random() * 120, 1]);
+      }
+
+      updateHUD();
+    }
+
+    function attemptTakedown() {
+      for (let i = 0; i < guardList.length; i++) {
+        const g = guardList[i];
+        if (g[4] === 0) continue;
+
+        const dx = g[0] - pState[0];
+        const dy = g[1] - pState[1];
+        const dist = Math.hypot(dx, dy);
+
+        if (dist < PLAYER_CONST[4]) {
+          const dot = Math.cos(g[2]) * (-dx / dist) + Math.sin(g[2]) * (-dy / dist);
+          if (dot < PLAYER_CONST[5]) {
+            g[4] = 0;
+            pState[4] = Math.max(0, pState[4] - 30);
+            break;
+          }
+        }
+      }
+    }
+
+    function updateHUD() {
+      const targetSupplies = ROUND_DATA[roundIdx][1];
+      hpBar.style.width = `${Math.max(0, pState[3])}%`;
+      detectBar.style.width = `${Math.min(100, pState[4])}%`;
+      supplyText.textContent = `${pState[5]} / ${targetSupplies}`;
+    }
+
+    function endGame(isWin, message) {
+      gameRunning = 0;
+      overlay.style.display = 'flex';
+      overlayTitle.textContent = isWin ? '5라운드 전체 작전 성공!' : '작전 실패';
+      overlayDesc.innerHTML = message;
+      startBtn.textContent = '1라운드부터 다시 시작';
+      roundIdx = 0;
+    }
+
+    function update() {
+      if (gameRunning === 0) return;
+
+      const rData = ROUND_DATA[roundIdx];
+      const pRadius = PLAYER_CONST[0];
+
+      if (keys['KeyQ']) cameraAngle -= 0.02;
+      if (keys['KeyE']) cameraAngle += 0.02;
+
+      let vx = 0;
+      let vy = 0;
+      if (keys['KeyW'] || keys['ArrowUp']) vy -= 1;
+      if (keys['KeyS'] || keys['ArrowDown']) vy += 1;
+      if (keys['KeyA'] || keys['ArrowLeft']) vx -= 1;
+      if (keys['KeyD'] || keys['ArrowRight']) vx += 1;
+
+      pState[6] = (keys['ShiftLeft'] || keys['ShiftRight']) && (vx !== 0 || vy !== 0) ? 1 : 0;
+      const moveSpeed = pState[6] === 1 ? PLAYER_CONST[2] : PLAYER_CONST[1];
+
+      if (vx !== 0 || vy !== 0) {
+        const len = Math.hypot(vx, vy);
+        vx = (vx / len) * moveSpeed;
+        vy = (vy / len) * moveSpeed;
+        pState[2] = Math.atan2(vy, vx);
+
+        const nextX = Math.max(20, Math.min(canvas.width - 20, pState[0] + vx));
+        const nextY = Math.max(20, Math.min(canvas.height - 20, pState[1] + vy));
+        if (!collidesWithObstacle(nextX, pState[1], pRadius)) pState[0] = nextX;
+        if (!collidesWithObstacle(pState[0], nextY, pRadius)) pState[1] = nextY;
+      }
+
+      // 보급품 회수 판정
+      for (let i = 0; i < supplyList.length; i++) {
+        const s = supplyList[i];
+        if (s[2] === 0 && Math.hypot(pState[0] - s[0], pState[1] - s[1]) < pRadius + 16) {
+          s[2] = 1;
+          pState[5]++;
+        }
+      }
+
+      // 탈출 지점 도달 시 다음 라운드 이동
+      if (
+        pState[5] >= rData[1] &&
+        Math.hypot(pState[0] - EXIT_DATA[0], pState[1] - EXIT_DATA[1]) < EXIT_DATA[2]
+      ) {
+        if (roundIdx + 1 < ROUND_DATA.length) {
+          roundIdx++;
+          initRound(roundIdx);
+          return;
+        } else {
+          endGame(true, '추가된 4개 라운드를 포함해 총 5개 라운드를 모두 완료했습니다!');
+          return;
+        }
+      }
+
+      // 경비병 순찰 및 감지
+      let spotted = 0;
+      let canTakedown = 0;
+
+      for (let i = 0; i < guardList.length; i++) {
+        const g = guardList[i];
+        if (g[4] === 0) continue;
+
+        g[3]--;
+        if (g[3] <= 0) {
+          g[2] += (Math.random() - 0.5) * 2.2;
+          g[3] = 70 + Math.random() * 110;
+        }
+
+        const gxNext = g[0] + Math.cos(g[2]) * rData[3];
+        const gyNext = g[1] + Math.sin(g[2]) * rData[3];
+
+        if (
+          gxNext < 30 ||
+          gxNext > canvas.width - 30 ||
+          gyNext < 30 ||
+          gyNext > canvas.height - 30 ||
+          collidesWithObstacle(gxNext, gyNext, 15)
+        ) {
+          g[2] += Math.PI * 0.75;
+        } else {
+          g[0] = gxNext;
+          g[1] = gyNext;
+        }
+
+        const dx = pState[0] - g[0];
+        const dy = pState[1] - g[1];
+        const dist = Math.hypot(dx, dy);
+
+        // 등 뒤 제압 가능 체크
+        if (dist < PLAYER_CONST[4]) {
+          const dot = Math.cos(g[2]) * (dx / dist) + Math.sin(g[2]) * (dy / dist);
+          if (dot < PLAYER_CONST[5]) canTakedown = 1;
+        }
+
+        // 달리기 발소리 감지
+        if (pState[6] === 1 && dist < PLAYER_CONST[3]) {
+          spotted = 1;
+          g[2] = Math.atan2(dy, dx);
+        }
+
+        // 시야각 감지
+        if (dist < rData[4]) {
+          const dot = Math.cos(g[2]) * (dx / dist) + Math.sin(g[2]) * (dy / dist);
+          if (dot > Math.cos(rData[5] / 2)) {
+            spotted = 1;
+            g[2] = Math.atan2(dy, dx);
+          }
+        }
+      }
+
+      takedownHint.style.display = canTakedown === 1 ? 'block' : 'none';
+
+      if (spotted === 1) {
+        pState[4] += 1.4;
+        if (pState[4] >= 100) pState[3] -= 1.2;
+      } else {
+        pState[4] = Math.max(0, pState[4] - 0.5);
+      }
+
+      if (pState[3] <= 0) {
+        endGame(false, `ROUND ${rData[0]}에서 경비병에게 제압당했습니다.`);
+        return;
+      }
+
+      updateHUD();
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      ctx.save();
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.rotate(cameraAngle);
+      ctx.translate(-canvas.width / 2, -canvas.height / 2);
+
+      const exitReady = pState[5] >= ROUND_DATA[roundIdx][1];
+      ctx.beginPath();
+      ctx.arc(EXIT_DATA[0], EXIT_DATA[1], EXIT_DATA[2], 0, Math.PI * 2);
+      ctx.fillStyle = exitReady ? 'rgba(76, 175, 80, 0.35)' : 'rgba(76, 175, 80, 0.12)';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = exitReady ? '#69f0ae' : '#388e3c';
+      ctx.stroke();
+
+      for (let i = 0; i < OBSTACLE_DATA.length; i++) {
+        const ob = OBSTACLE_DATA[i];
+        ctx.fillStyle = '#2c1816';
+        ctx.fillRect(ob[0], ob[1], ob[2], ob[3]);
+        ctx.strokeStyle = '#5c342e';
+        ctx.strokeRect(ob[0], ob[1], ob[2], ob[3]);
+      }
+
+      for (let i = 0; i < supplyList.length; i++) {
+        const s = supplyList[i];
+        if (s[2] === 1) continue;
+        ctx.beginPath();
+        ctx.arc(s[0], s[1], 10, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffd54f';
+        ctx.fill();
+        ctx.strokeStyle = '#ff8f00';
+        ctx.stroke();
+      }
+
+      const viewDist = ROUND_DATA[roundIdx][4];
+      const viewAngle = ROUND_DATA[roundIdx][5];
+
+      for (let i = 0; i < guardList.length; i++) {
+        const g = guardList[i];
+        if (g[4] === 0) continue;
+
+        ctx.beginPath();
+        ctx.moveTo(g[0], g[1]);
+        ctx.arc(g[0], g[1], viewDist, g[2] - viewAngle / 2, g[2] + viewAngle / 2);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(255, 82, 82, 0.18)';
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(g[0], g[1], 15, 0, Math.PI * 2);
+        ctx.fillStyle = '#e53935';
+        ctx.fill();
+
+        if (showDebug === 1) {
+          const dx = pState[0] - g[0];
+          const dy = pState[1] - g[1];
+          const dist = Math.hypot(dx, dy) || 1;
+          const dot = (Math.cos(g[2]) * (dx / dist) + Math.sin(g[2]) * (dy / dist)).toFixed(2);
+          const cross = (Math.cos(g[2]) * (dy / dist) - Math.sin(g[2]) * (dx / dist)).toFixed(2);
+          ctx.fillStyle = '#fff';
+          ctx.font = '11px monospace';
+          ctx.fillText(`dot:${dot} cross:${cross}`, g[0] - 40, g[1] - 22);
+        }
+      }
+
+      if (pState[6] === 1) {
+        ctx.beginPath();
+        ctx.arc(pState[0], pState[1], PLAYER_CONST[3], 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+        ctx.stroke();
+      }
+
+      ctx.beginPath();
+      ctx.arc(pState[0], pState[1], PLAYER_CONST[0], 0, Math.PI * 2);
+      ctx.fillStyle = '#4fc3f7';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(pState[0], pState[1]);
+      ctx.lineTo(pState[0] + Math.cos(pState[2]) * 20, pState[1] + Math.sin(pState[2]) * 20);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    startBtn.addEventListener('click', () => {
+      overlay.style.display = 'none';
+      roundIdx = 0;
+      initRound(roundIdx);
+      gameRunning = 1;
+    });
+
+    initRound(0);
+    loop();
+  </script>
+</body>
+</html>
